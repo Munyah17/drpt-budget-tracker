@@ -165,38 +165,63 @@ export async function POST(req: NextRequest) {
     const meta = (session.metadata as Record<string, string> | undefined) ?? {};
     const paidStatus = session.payment_status as string | undefined;
     const paid = paidStatus === "paid" || event.type === "checkout.session.async_payment_succeeded";
+
+    // Hostflow one-off package sale — handled FIRST, before any user
+    // resolution: it has no WellSpend account, so it must never touch
+    // subscription/paid state or depend on profile lookups.
+    if (meta.purpose === "hostflow_package") {
+      console.log("[webhook] hostflow_package event:", event.type, "paid:", paid, "session:", session.id);
+      if (paid) {
+        const customer = session.customer_details as Record<string, string> | undefined;
+        const customerEmail =
+          customer?.email ?? (session.customer_email as string) ?? meta.customer_email ?? "";
+        const customerName = customer?.name ?? meta.customer_name ?? "";
+        const amount = typeof session.amount_total === "number" ? session.amount_total / 100 : 100;
+        await recordPayment({
+          userEmail: customerEmail,
+          provider: "stripe",
+          method: "card",
+          amount,
+          currency: (session.currency as string) ?? "usd",
+          reference: String(session.id ?? ""),
+          status: "paid",
+          meta: { product: "Hostflow Unified Package", customer_name: customerName },
+        });
+        await notifyAdmin("payment_success", {
+          email: customerEmail,
+          name: customerName,
+          method: "stripe",
+          detail: `Hostflow Unified Package — session ${session.id ?? ""}`,
+        });
+        // Customer-facing receipt — same "notify everyone" rule as WellSpend
+        // payments. Stripe also sends its own receipt; this is the branded one.
+        if (customerEmail) {
+          await sendUserEmail({
+            to: customerEmail,
+            subject: "Payment received — Hostflow Unified Package",
+            heading: "Payment confirmed",
+            emoji: "✅",
+            badge: "Payment",
+            badgeColor: BRAND.green,
+            bodyHtml:
+              `<p>Hi${customerName ? ` ${customerName.replace(/[<>&]/g, "")}` : ""}, thank you — ` +
+              `your payment for the <strong>Hostflow Unified Package</strong> was received.</p>` +
+              detailTable([
+                ["Amount", `$${amount.toFixed(2)} ${(session.currency as string ?? "usd").toUpperCase()}`],
+                ["Product", "Hostflow Unified Package"],
+                ["Reference", String(session.id ?? "")],
+              ]) +
+              highlightBox("Keep your Stripe receipt — it contains your payment reference."),
+          });
+        }
+      }
+      return NextResponse.json({ received: true }, { status: 200 });
+    }
+
     // Identity comes from the session itself (reference id → metadata → payer
     // email for pay-first signup); the email fallback covers accounts created
     // after checkout. Only resolve for paid sessions to avoid needless lookups.
     const uid = paid ? await stripeSessionUserId(session) : "";
-
-    // Hostflow one-off package sale — record + notify, never touch
-    // WellSpend subscription/paid state.
-    if (meta.purpose === "hostflow_package") {
-      if (paid) {
-        const customer = session.customer_details as Record<string, string> | undefined;
-        await recordPayment({
-          userEmail: customer?.email ?? (session.customer_email as string) ?? meta.customer_email ?? "",
-          provider: "stripe",
-          method: "card",
-          amount: typeof session.amount_total === "number" ? session.amount_total / 100 : 100,
-          currency: (session.currency as string) ?? "usd",
-          reference: String(session.id ?? ""),
-          status: "paid",
-          meta: {
-            product: "Hostflow Unified Package",
-            customer_name: customer?.name ?? meta.customer_name ?? "",
-          },
-        });
-        await notifyAdmin("payment_success", {
-          email: customer?.email ?? (session.customer_email as string) ?? meta.customer_email ?? "",
-          name: customer?.name ?? meta.customer_name ?? "",
-          method: "stripe",
-          detail: `Hostflow Unified Package — session ${session.id ?? ""}`,
-        });
-      }
-      return NextResponse.json({ received: true }, { status: 200 });
-    }
 
     // Per-bank unlock (free-tier users) — records the entitlement WITHOUT
     // marking the whole profile paid.
