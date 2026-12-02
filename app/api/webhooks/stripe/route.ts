@@ -170,6 +170,34 @@ export async function POST(req: NextRequest) {
     // after checkout. Only resolve for paid sessions to avoid needless lookups.
     const uid = paid ? await stripeSessionUserId(session) : "";
 
+    // Hostflow one-off package sale — record + notify, never touch
+    // WellSpend subscription/paid state.
+    if (meta.purpose === "hostflow_package") {
+      if (paid) {
+        const customer = session.customer_details as Record<string, string> | undefined;
+        await recordPayment({
+          userEmail: customer?.email ?? (session.customer_email as string) ?? meta.customer_email ?? "",
+          provider: "stripe",
+          method: "card",
+          amount: typeof session.amount_total === "number" ? session.amount_total / 100 : 100,
+          currency: (session.currency as string) ?? "usd",
+          reference: String(session.id ?? ""),
+          status: "paid",
+          meta: {
+            product: "Hostflow Unified Package",
+            customer_name: customer?.name ?? meta.customer_name ?? "",
+          },
+        });
+        await notifyAdmin("payment_success", {
+          email: customer?.email ?? (session.customer_email as string) ?? meta.customer_email ?? "",
+          name: customer?.name ?? meta.customer_name ?? "",
+          method: "stripe",
+          detail: `Hostflow Unified Package — session ${session.id ?? ""}`,
+        });
+      }
+      return NextResponse.json({ received: true }, { status: 200 });
+    }
+
     // Per-bank unlock (free-tier users) — records the entitlement WITHOUT
     // marking the whole profile paid.
     if (meta.purpose === "banking_unlock") {

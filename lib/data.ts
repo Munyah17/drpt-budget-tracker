@@ -127,6 +127,7 @@ export const ADMIN_NAV_ITEMS = [
     ]
   },
   { id: "reports", label: "Reports", icon: "file-text" },
+  { id: "hostflow", label: "Hostflow", icon: "globe" },
   { id: "support", label: "Support", icon: "help-circle" },
   {
     id: "risk-security", 

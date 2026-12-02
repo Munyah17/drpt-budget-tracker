@@ -51,7 +51,7 @@ export async function POST(req: NextRequest) {
     "line_items[0][price_data][currency]": "usd",
     "line_items[0][price_data][unit_amount]": String(amountCents),
     "line_items[0][price_data][recurring][interval]": "month",
-    "line_items[0][price_data][product_data][name]": "WellSpend — Monthly Access",
+    "line_items[0][price_data][product_data][name]": "Hostflow Hosting Solutions",
     "subscription_data[metadata][user_id]": userId ?? "",
     "subscription_data[metadata][email]": email ?? "",
     "subscription_data[metadata][country]": region,

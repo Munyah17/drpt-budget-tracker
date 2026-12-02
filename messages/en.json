@@ -66,7 +66,8 @@
       "risk-security_incidents": "Incidents",
       "settings": "Settings",
       "support": "Support",
-      "feedback": "Feedback"
+      "feedback": "Feedback",
+      "hostflow": "Hostflow"
     },
     "corporate": {
       "overview": "Dashboard",
@@ -3949,6 +3950,25 @@
       "feedbackAnother": "Send another",
       "feedbackToastSent": "Feedback sent — thank you.",
       "feedbackToastError": "Could not send feedback — please try again."
+    },
+    "adm_hostflow": {
+      "title": "Hostflow — Unified Package",
+      "subtitle": "Generate a Stripe payment link for the $100 one-time Hostflow package",
+      "packageName": "Hostflow Unified Package",
+      "packageDesc": "One-time payment — not a subscription",
+      "customerEmail": "Customer email (optional)",
+      "emailPh": "customer@example.com",
+      "customerName": "Customer name (optional)",
+      "namePh": "e.g. Acme Ltd",
+      "generate": "Generate payment link",
+      "generating": "Creating…",
+      "linkReady": "Payment link ready — send it to the customer",
+      "copy": "Copy",
+      "copied": "Copied",
+      "open": "Open checkout",
+      "linkHint": "The customer pays on Stripe's hosted page. You'll get a payment-success email and the webhook records it automatically.",
+      "toastPaid": "Payment received — Hostflow package recorded",
+      "toastError": "Could not create the payment link"
     }
   },
   "Native": {
