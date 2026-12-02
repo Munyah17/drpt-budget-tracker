@@ -288,11 +288,13 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
           }
         }
 
-        // No live Supabase session — only hardcoded demo/admin/corporate/
-        // employee accounts may fall back to their local profile (they have
-        // no auth session by design). Real accounts with a dead session are
-        // signed out.
-        if (profile && !UUID_RE.test(profile.id)) {
+        // No live Supabase session — only the demo personas may fall back to
+        // their local profile (they have no auth session by design). The old
+        // hardcoded admin-001 account is dead: it has no JWT, so restoring it
+        // left users "logged in" while every admin API returned 401. Real
+        // accounts and any other stale id are signed out.
+        const DEMO_IDS = new Set(["demo-001", "corp-001", "emp-001"]);
+        if (profile && !UUID_RE.test(profile.id) && DEMO_IDS.has(profile.id)) {
           touchSession();
           setUser(profile);
           setIsAuthenticated(true);
