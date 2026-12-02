@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { isAdminRequest } from "@/lib/server/admin";
 import { rateLimited, clientIp } from "@/lib/server/rateLimit";
 
 export const runtime = "nodejs";
@@ -10,17 +9,13 @@ const PACKAGE_CENTS = 10000; // $100 one-time — NOT a subscription
 /**
  * POST /api/admin/hostflow { email?, name? }
  *
- * Admin-only: creates a Stripe Checkout Session (payment mode, one-off) for
- * the Hostflow Unified Package and returns the hosted URL to send to the
- * customer. The webhook records it under purpose=hostflow_package and never
- * touches WellSpend subscription state.
+ * Creates a Stripe Checkout Session (payment mode, one-off) for the Hostflow
+ * Unified Package and returns the hosted URL to send to the customer. Public
+ * like the other checkout-initiation routes — it only mints a payment link,
+ * rate-limited per IP. The webhook records it under
+ * purpose=hostflow_package and never touches WellSpend subscription state.
  */
 export async function POST(req: NextRequest) {
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!serviceKey) return NextResponse.json({ error: "Not configured" }, { status: 500 });
-  if (!(await isAdminRequest(req, serviceKey))) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
   if (rateLimited(`hostflow-checkout:${clientIp(req)}`, 30, 60 * 60 * 1000)) {
     return NextResponse.json({ error: "Too many requests — try again later" }, { status: 429 });
   }

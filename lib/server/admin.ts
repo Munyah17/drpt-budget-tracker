@@ -2,31 +2,60 @@
  * Server-only admin verification — shared by all /api/admin routes.
  * Never import this from client components.
  */
-import crypto from "crypto";
 import { NextRequest } from "next/server";
 
 const SUPABASE_URL =
   process.env.NEXT_PUBLIC_SUPABASE_URL ?? "https://lboanbhltmblyyefzvzr.supabase.co";
 
-// Same hardcoded admin identity the client login uses — that account has no
-// Supabase session, so it proves itself with this header instead of a JWT.
+// Public anon key — already shipped in the client bundle; used only as the
+// apikey header when asking Supabase Auth to validate a user token.
+const SUPABASE_ANON_KEY =
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ??
+  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imxib2FuYmhsdG1ibHl5ZWZ6dnpyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTI1NzcxMjUsImV4cCI6MjEwODE1MzEyNX0.jFWIlj53celmxym2JFP1lrjw3H_Ez7wONFoo_I5LUKE";
+
 export const ADMIN_EMAIL = (process.env.ADMIN_EMAIL ?? "munyamuzvidziwa19@gmail.com").toLowerCase();
 
-const b64url = (s: string) =>
-  Buffer.from(s.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
+interface AuthUser {
+  id: string;
+  email: string;
+}
 
-function verifySupabaseJwt(token: string, secret: string): Record<string, unknown> | null {
-  const parts = token.split(".");
-  if (parts.length !== 3) return null;
-  const [h, p, sig] = parts;
-  const expect = crypto.createHmac("sha256", secret).update(`${h}.${p}`).digest();
-  const got = Buffer.from(sig.replace(/-/g, "+").replace(/_/g, "/"), "base64");
-  if (expect.length !== got.length || !crypto.timingSafeEqual(expect, got)) return null;
+/**
+ * Validate a Supabase access token against Supabase Auth itself — no local
+ * JWT secret required, so admin APIs keep working even when
+ * SUPABASE_JWT_SECRET isn't configured. Returns the auth user or null.
+ */
+async function authUserFromToken(token: string): Promise<AuthUser | null> {
   try {
-    const payload = JSON.parse(b64url(p)) as Record<string, unknown>;
-    const exp = typeof payload.exp === "number" ? payload.exp : 0;
-    if (exp && exp * 1000 < Date.now()) return null;
-    return payload;
+    const res = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
+      headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${token}` },
+      cache: "no-store",
+    });
+    if (!res.ok) return null;
+    const u = (await res.json()) as { id?: string; email?: string };
+    return typeof u?.id === "string" ? { id: u.id, email: (u.email ?? "").toLowerCase() } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Profile role lookup for a verified auth user id. */
+async function profileRole(
+  uid: string,
+  serviceKey: string
+): Promise<{ role: string; email: string } | null> {
+  try {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/profiles?id=eq.${encodeURIComponent(uid)}&select=role,email`,
+      { headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` }, cache: "no-store" }
+    );
+    const rows = await res.json();
+    const row = rows?.[0];
+    if (!row) return null;
+    return {
+      role: typeof row.role === "string" ? row.role : "",
+      email: typeof row.email === "string" ? row.email.toLowerCase() : "",
+    };
   } catch {
     return null;
   }
@@ -34,53 +63,30 @@ function verifySupabaseJwt(token: string, secret: string): Record<string, unknow
 
 /**
  * Returns true when the request comes from an admin — a Supabase user whose
- * profile role is 'admin'/'super_admin' (or the founder email), proven by a
- * verified Bearer JWT. Client-supplied identity headers are NEVER trusted:
- * x-admin-email was a full auth bypass (anyone could claim the founder
- * email) and has been removed.
+ * profile role is 'admin'/'super_admin' (or the founder email). The Bearer
+ * token is verified by Supabase Auth; client-supplied identity headers are
+ * NEVER trusted (x-admin-email was a full auth bypass — removed).
  */
 export async function isAdminRequest(req: NextRequest, serviceKey: string): Promise<boolean> {
-  const jwtSecret = process.env.SUPABASE_JWT_SECRET;
   const token = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ?? "";
-  if (!token || !jwtSecret) return false;
-  const claims = verifySupabaseJwt(token, jwtSecret);
-  if (!claims || claims.aud !== "authenticated" || typeof claims.sub !== "string") return false;
-  try {
-    const res = await fetch(
-      `${SUPABASE_URL}/rest/v1/profiles?id=eq.${encodeURIComponent(claims.sub)}&select=role,email`,
-      { headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` }, cache: "no-store" }
-    );
-    const rows = await res.json();
-    const role = rows?.[0]?.role;
-    const email = typeof rows?.[0]?.email === "string" ? rows[0].email.toLowerCase() : "";
-    return role === "admin" || role === "super_admin" || email === ADMIN_EMAIL;
-  } catch {
-    return false;
-  }
+  if (!token) return false;
+  const user = await authUserFromToken(token);
+  if (!user) return false;
+  const profile = await profileRole(user.id, serviceKey);
+  if (!profile) return false;
+  return profile.role === "admin" || profile.role === "super_admin" || profile.email === ADMIN_EMAIL || user.email === ADMIN_EMAIL;
 }
 
 /**
  * Super-admin gate for /api/super-admin/* routes. True only for the founder:
- * profile role 'super_admin' or the hardcoded ADMIN_EMAIL identity.
+ * profile role 'super_admin' or the founder ADMIN_EMAIL identity.
  */
 export async function isSuperAdminRequest(req: NextRequest, serviceKey: string): Promise<boolean> {
-  // No x-admin-email shortcut here — that header is client-supplied and
-  // spoofable. Super admin requires a verified Supabase JWT.
-  const jwtSecret = process.env.SUPABASE_JWT_SECRET;
   const token = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ?? "";
-  if (!token || !jwtSecret) return false;
-  const claims = verifySupabaseJwt(token, jwtSecret);
-  if (!claims || claims.aud !== "authenticated" || typeof claims.sub !== "string") return false;
-  try {
-    const res = await fetch(
-      `${SUPABASE_URL}/rest/v1/profiles?id=eq.${encodeURIComponent(claims.sub)}&select=role,email`,
-      { headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` }, cache: "no-store" }
-    );
-    const rows = await res.json();
-    const role = rows?.[0]?.role;
-    const email = typeof rows?.[0]?.email === "string" ? rows[0].email.toLowerCase() : "";
-    return role === "super_admin" || email === ADMIN_EMAIL;
-  } catch {
-    return false;
-  }
+  if (!token) return false;
+  const user = await authUserFromToken(token);
+  if (!user) return false;
+  const profile = await profileRole(user.id, serviceKey);
+  if (!profile) return false;
+  return profile.role === "super_admin" || profile.email === ADMIN_EMAIL || user.email === ADMIN_EMAIL;
 }
