@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { rateLimited, clientIp } from "@/lib/server/rateLimit";
 
 const SUPABASE_URL =
   process.env.NEXT_PUBLIC_SUPABASE_URL ?? "https://lboanbhltmblyyefzvzr.supabase.co";
@@ -42,6 +43,11 @@ export async function POST(req: NextRequest) {
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!serviceKey) {
     return NextResponse.json({ error: "Not configured" }, { status: 500 });
+  }
+  // 120 events/hr per IP — analytics beacons are chatty but a script could
+  // otherwise flood activity_events and bloat the table.
+  if (rateLimited(`track:${clientIp(req)}`, 120, 60 * 60 * 1000)) {
+    return NextResponse.json({ ok: true }); // silently drop — never break UX
   }
 
   let body: Record<string, unknown>;
