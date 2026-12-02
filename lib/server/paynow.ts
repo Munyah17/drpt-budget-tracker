@@ -144,6 +144,30 @@ export async function settlePaynowPayment(
         method: "paynow",
         detail: `status "${status}", ref ${reference || paynowreference || uid}`,
       });
+      // Customer-facing failure notice — same rule as Stripe: everyone hears.
+      if (uid) {
+        const prof = await sbGet<{ email: string | null; name: string | null }>(
+          "profiles",
+          `id=eq.${encodeURIComponent(uid)}&select=email,name&limit=1`
+        );
+        const email = prof[0]?.email ?? "";
+        if (email) {
+          void sendUserEmail({
+            to: email,
+            subject: "Your WellSpend payment didn't complete",
+            heading: "Payment didn't complete",
+            emoji: "⚠️",
+            badge: "Payment",
+            badgeColor: "#d97706",
+            bodyHtml:
+              `<p>Hi${prof[0]?.name ? ` ${prof[0].name.replace(/[<>&]/g, "")}` : ""}, your Paynow ` +
+              `payment didn't go through (status: ${status || "unknown"}). No money was taken.</p>` +
+              detailTable([["Reference", reference || paynowreference || uid]]) +
+              `<p>Head back to WellSpend and try again — a different method often works.</p>`,
+            cta: { label: "Try payment again", url: confirmationUrl("payment") },
+          }).catch(() => {});
+        }
+      }
     }
     return { paid: false, status, reference, userId: uid, applied: false, notified: false };
   }

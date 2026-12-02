@@ -329,6 +329,28 @@ export async function POST(req: NextRequest) {
           method: "stripe",
           detail: `renewal invoice ${invoice.id ?? ""}`,
         });
+        // Customer-facing renewal receipt — Stripe's invoice email isn't
+        // guaranteed, so send the branded confirmation ourselves.
+        const amountPaid = typeof invoice.amount_paid === "number" ? invoice.amount_paid / 100 : null;
+        if (meta.email) {
+          await sendUserEmail({
+            to: meta.email,
+            subject: "Your WellSpend renewal is confirmed",
+            heading: "Renewal payment received",
+            emoji: "✅",
+            badge: "Receipt",
+            badgeColor: BRAND.green,
+            bodyHtml:
+              `<p>Your monthly WellSpend renewal went through — your subscription ` +
+              `is active for another month.</p>` +
+              detailTable([
+                ["Amount", amountPaid != null ? `${String(invoice.currency ?? "usd").toUpperCase()} ${amountPaid.toFixed(2)}` : "—"],
+                ["Invoice", String(invoice.id ?? "")],
+              ]) +
+              highlightBox("Manage or update your card any time from the billing portal link in Stripe's emails."),
+            cta: { label: "Open WellSpend", url: `${APP_URL}/dashboard` },
+          });
+        }
       }
     }
   }
